@@ -254,6 +254,52 @@ export function calculateHours(
   return Math.round(hours * 100) / 100;
 }
 
+/** Maps a stored time entry to the shape the manager UI (and printable report) consumes. */
+function toTimesheetEntry(row: any, todayMidnightIso: string) {
+  const clockIn = row.clock_in;
+  const clockOut = row.clock_out;
+  const lunchStart = row.lunch_start;
+  const lunchEnd = row.lunch_end;
+
+  const autoClockedOut = Boolean(row.auto_clocked_out);
+  const flaggedForRevision = Boolean(row.flagged_for_revision && !row.revision_resolved);
+  const revisionResolved = Boolean(row.revision_resolved);
+
+  const isForgotten = Boolean(
+    (clockOut === null && clockIn < todayMidnightIso) || flaggedForRevision
+  );
+  const hours = calculateHours(clockIn, clockOut, lunchStart, lunchEnd);
+
+  return {
+    id: row.id,
+    employeeId: row.employee_id,
+    employeeName: row.employee_name,
+    employeeActive: row.employee_active,
+    clockIn,
+    clockInLocation: row.clock_in_location || null,
+    clockInLatLng: row.clock_in_lat_lng || null,
+    isRemote: Boolean(row.clock_in_location && !row.clock_in_location.includes("Warehouse Kiosk")),
+    lunchStart,
+    lunchStartLocation: row.lunch_start_location || null,
+    lunchStartLatLng: row.lunch_start_lat_lng || null,
+    lunchEnd,
+    lunchEndLocation: row.lunch_end_location || null,
+    lunchEndLatLng: row.lunch_end_lat_lng || null,
+    clockOut,
+    clockOutLocation: row.clock_out_location || null,
+    clockOutLatLng: row.clock_out_lat_lng || null,
+    isManualEdit: row.is_manual_edit,
+    autoClockedIn: Boolean(row.auto_clocked_in),
+    notes: row.notes || null,
+    hours,
+    isForgotten,
+    isOpen: clockOut === null,
+    autoClockedOut,
+    flaggedForRevision,
+    revisionResolved,
+  };
+}
+
 // Get filtered timesheets
 router.get("/timesheets", async (req: Request, res: Response) => {
   try {
@@ -274,63 +320,11 @@ router.get("/timesheets", async (req: Request, res: Response) => {
 
     const flaggedForgottenCount = await getForgottenShiftCount(todayMidnightIso);
 
-    let totalHoursWorked = 0;
-    let flaggedRevisionCount = 0;
+    const entries = rawEntries.map((row) => toTimesheetEntry(row, todayMidnightIso));
+    const flaggedRevisionCount = entries.filter((e) => e.flaggedForRevision).length;
+    const totalHoursWorkedRaw = entries.reduce((sum, e) => (e.clockOut !== null ? sum + e.hours : sum), 0);
 
-    const entries = rawEntries.map((row) => {
-      const clockIn = row.clock_in;
-      const clockOut = row.clock_out;
-      const lunchStart = row.lunch_start;
-      const lunchEnd = row.lunch_end;
-
-      const autoClockedOut = Boolean(row.auto_clocked_out);
-      const flaggedForRevision = Boolean(row.flagged_for_revision && !row.revision_resolved);
-      const revisionResolved = Boolean(row.revision_resolved);
-
-      if (flaggedForRevision) {
-        flaggedRevisionCount++;
-      }
-
-      const isForgotten = Boolean(
-        (clockOut === null && clockIn < todayMidnightIso) || flaggedForRevision
-      );
-      const hours = calculateHours(clockIn, clockOut, lunchStart, lunchEnd);
-
-      if (clockOut !== null) {
-        totalHoursWorked += hours;
-      }
-
-      return {
-        id: row.id,
-        employeeId: row.employee_id,
-        employeeName: row.employee_name,
-        employeeActive: row.employee_active,
-        clockIn,
-        clockInLocation: row.clock_in_location || null,
-        clockInLatLng: row.clock_in_lat_lng || null,
-        isRemote: Boolean(row.clock_in_location && !row.clock_in_location.includes("Warehouse Kiosk")),
-        lunchStart,
-        lunchStartLocation: row.lunch_start_location || null,
-        lunchStartLatLng: row.lunch_start_lat_lng || null,
-        lunchEnd,
-        lunchEndLocation: row.lunch_end_location || null,
-        lunchEndLatLng: row.lunch_end_lat_lng || null,
-        clockOut,
-        clockOutLocation: row.clock_out_location || null,
-        clockOutLatLng: row.clock_out_lat_lng || null,
-        isManualEdit: row.is_manual_edit,
-        autoClockedIn: Boolean(row.auto_clocked_in),
-        notes: row.notes || null,
-        hours,
-        isForgotten,
-        isOpen: clockOut === null,
-        autoClockedOut,
-        flaggedForRevision,
-        revisionResolved,
-      };
-    });
-
-    totalHoursWorked = Math.round(totalHoursWorked * 100) / 100;
+    const totalHoursWorked = Math.round(totalHoursWorkedRaw * 100) / 100;
 
     return res.json({
       entries,
@@ -602,48 +596,118 @@ router.get("/archive/months", async (_req: Request, res: Response) => {
   }
 });
 
-// Export CSV for month
+type ArchiveSortBy = "date" | "employee";
+
+/** Parses ?sortBy=date|employee&order=asc|desc (defaults: employee, ascending). */
+function parseArchiveSort(query: Request["query"]): { sortBy: ArchiveSortBy; order: "asc" | "desc" } {
+  return {
+    sortBy: query.sortBy === "date" ? "date" : "employee",
+    order: query.order === "desc" ? "desc" : "asc",
+  };
+}
+
+/**
+ * Orders rows the way the printable report does: the chosen key follows `order`,
+ * the other key keeps its natural order (employees A-Z, dates oldest first).
+ */
+function sortArchiveRows<T extends { employee_name: string; clock_in: string }>(
+  rows: T[],
+  sortBy: ArchiveSortBy,
+  order: "asc" | "desc"
+): T[] {
+  const dir = order === "desc" ? -1 : 1;
+  const byName = (a: T, b: T) => a.employee_name.localeCompare(b.employee_name, undefined, { sensitivity: "base" });
+  const byTime = (a: T, b: T) => new Date(a.clock_in).getTime() - new Date(b.clock_in).getTime();
+  return [...rows].sort((a, b) =>
+    sortBy === "date" ? dir * byTime(a, b) || byName(a, b) : dir * byName(a, b) || byTime(a, b)
+  );
+}
+
+// Month's entries in the same shape as the timesheets report (used for the printable archive)
+router.get("/archive/entries", async (req: Request, res: Response) => {
+  try {
+    const { month } = req.query;
+    if (!month || typeof month !== "string" || !/^\d{4}-\d{2}$/.test(month)) {
+      return res.status(400).json({ error: "Invalid month format (YYYY-MM expected)." });
+    }
+    const rows = await getTimeEntriesForMonth(month);
+    if (rows.length === 0) {
+      return res.status(404).json({ error: "No entries found for selected month." });
+    }
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const todayMidnightIso = today.toISOString();
+    return res.json({ entries: rows.map((row) => toTimesheetEntry(row, todayMidnightIso)) });
+  } catch (error: any) {
+    console.error("Get archive entries error:", error);
+    return res.status(500).json({ error: "Failed to load entries for the selected month." });
+  }
+});
+
+// Record that a month was exported (printed / saved as PDF) so it can be purged
+router.post("/archive/mark-exported", async (req: Request, res: Response) => {
+  try {
+    const { month } = req.body;
+    if (!month || typeof month !== "string" || !/^\d{4}-\d{2}$/.test(month)) {
+      return res.status(400).json({ error: "Invalid month format (YYYY-MM expected)." });
+    }
+    await recordArchiveDownload(month);
+    return res.json({ success: true });
+  } catch (error: any) {
+    console.error("Mark archive exported error:", error);
+    return res.status(500).json({ error: "Failed to record the export." });
+  }
+});
+
+// Export CSV for month (same columns and ordering as the printable report)
 router.get("/archive/export", async (req: Request, res: Response) => {
   try {
     const { month } = req.query;
     if (!month || typeof month !== "string" || !/^\d{4}-\d{2}$/.test(month)) {
       return res.status(400).json({ error: "Invalid month format (YYYY-MM expected)." });
     }
+    const { sortBy, order } = parseArchiveSort(req.query);
 
-    const entries = await getTimeEntriesForMonth(month);
-    if (entries.length === 0) {
+    const rows = await getTimeEntriesForMonth(month);
+    if (rows.length === 0) {
       return res.status(404).json({ error: "No entries found for selected month." });
     }
 
-    const format12h = (isoStr: string | null) => {
-      if (!isoStr) return "";
-      const d = new Date(isoStr);
-      if (isNaN(d.getTime())) return "";
-      return d.toLocaleString("en-US", {
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "numeric",
-        minute: "2-digit",
-        hour12: true,
-      });
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const todayMidnightIso = today.toISOString();
+    const entries = sortArchiveRows(rows, sortBy, order).map((row) => toTimesheetEntry(row, todayMidnightIso));
+
+    const tz = process.env.APP_TIMEZONE || "America/Los_Angeles";
+    const fmtDate = (iso: string) =>
+      new Date(iso).toLocaleDateString("en-US", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
+    const fmtTime = (iso: string | null) =>
+      iso ? new Date(iso).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit", hour12: true }) : "";
+
+    const flagLabels = (e: ReturnType<typeof toTimesheetEntry>): string => {
+      const flags: string[] = [];
+      if (e.flaggedForRevision) flags.push("Needs revision");
+      else if (e.autoClockedOut) flags.push(e.revisionResolved ? "Auto clock-out (resolved)" : "Auto clock-out");
+      if (e.isOpen) flags.push(e.isForgotten ? "Not clocked out" : "In progress");
+      if (e.isManualEdit) flags.push("Manually edited");
+      if (e.autoClockedIn) flags.push("Auto clock-in");
+      if (e.isRemote) flags.push("Remote");
+      return flags.join("; ");
     };
 
     const headers = [
-      "Employee Name",
+      "Employee",
+      "Date",
       "Clock In",
       "Clock In Location",
-      "Lunch Start",
-      "Lunch Start Location",
-      "Lunch End",
-      "Lunch End Location",
+      "Lunch Out",
+      "Lunch Out Location",
+      "Lunch In",
+      "Lunch In Location",
       "Clock Out",
       "Clock Out Location",
-      "Computed Hours",
-      "Status",
-      "Auto Clocked Out",
-      "Revision Status",
-      "Manager Edited",
+      "Hours",
+      "Flags",
       "Notes",
     ];
 
@@ -656,50 +720,33 @@ router.get("/archive/export", async (req: Request, res: Response) => {
     };
 
     const csvRows = [headers.join(",")];
-
-    for (const row of entries) {
-      const cIn = row.clock_in;
-      const cOut = row.clock_out;
-      const lStart = row.lunch_start;
-      const lEnd = row.lunch_end;
-      const hours = calculateHours(cIn, cOut, lStart, lEnd);
-      const status = cOut ? "Completed" : "In Progress";
-      const edited = row.is_manual_edit ? "Yes" : "No";
-      const autoClocked = row.auto_clocked_out ? "Yes (11:59 PM)" : "No";
-      const revisionStatus = row.auto_clocked_out
-        ? row.revision_resolved
-          ? "Revised"
-          : "Flagged (Pending Revision)"
-        : "--";
-
+    for (const e of entries) {
       csvRows.push(
         [
-          escapeCsv(row.employee_name),
-          escapeCsv(format12h(cIn)),
-          escapeCsv(row.clock_in_location || ""),
-          escapeCsv(format12h(lStart)),
-          escapeCsv(row.lunch_start_location || ""),
-          escapeCsv(format12h(lEnd)),
-          escapeCsv(row.lunch_end_location || ""),
-          escapeCsv(format12h(cOut)),
-          escapeCsv(row.clock_out_location || ""),
-          escapeCsv(cOut ? hours.toFixed(2) : "0.00"),
-          escapeCsv(status),
-          escapeCsv(autoClocked),
-          escapeCsv(revisionStatus),
-          escapeCsv(edited),
-          escapeCsv(String(row.notes || "")),
-        ].join(",")
+          e.employeeName,
+          fmtDate(e.clockIn),
+          fmtTime(e.clockIn),
+          e.clockInLocation || "",
+          fmtTime(e.lunchStart),
+          e.lunchStartLocation || "",
+          fmtTime(e.lunchEnd),
+          e.lunchEndLocation || "",
+          fmtTime(e.clockOut),
+          e.clockOutLocation || "",
+          e.clockOut ? e.hours.toFixed(2) : "0.00",
+          flagLabels(e),
+          e.notes || "",
+        ]
+          .map(escapeCsv)
+          .join(",")
       );
     }
 
     await recordArchiveDownload(month);
 
-    const csvContent = csvRows.join("\r\n");
-
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="timesheets-${month}.csv"`);
-    return res.send(csvContent);
+    return res.send(csvRows.join("\r\n"));
   } catch (error: any) {
     console.error("Export archive CSV error:", error);
     return res.status(500).json({ error: "Failed to export CSV." });

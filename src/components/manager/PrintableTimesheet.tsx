@@ -14,6 +14,11 @@ interface PrintableTimesheetProps {
   /** Selected employee's name, or null when the report covers everyone. */
   employeeName: string | null;
   onlyFlagged: boolean;
+  /** Overrides the "Period" line (e.g. "August 2026" for a monthly archive). */
+  periodLabel?: string;
+  /** Sort key and direction. Dates default to oldest first and employees to A-Z. */
+  sortBy?: "date" | "employee";
+  order?: "asc" | "desc";
 }
 
 function parseLocalDate(ymd: string): Date {
@@ -64,14 +69,19 @@ function flagLabels(entry: TimeEntry): string[] {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-function groupByEmployee(entries: TimeEntry[]): Array<{ id: string; name: string; entries: TimeEntry[] }> {
+function groupByEmployee(
+  entries: TimeEntry[],
+  nameDir: 1 | -1 = 1
+): Array<{ id: string; name: string; entries: TimeEntry[] }> {
   const groups = new Map<string, { id: string; name: string; entries: TimeEntry[] }>();
   for (const e of entries) {
     const g = groups.get(e.employeeId) ?? { id: e.employeeId, name: e.employeeName, entries: [] };
     g.entries.push(e);
     groups.set(e.employeeId, g);
   }
-  return Array.from(groups.values()).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  return Array.from(groups.values()).sort(
+    (a, b) => nameDir * a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+  );
 }
 
 /**
@@ -85,10 +95,18 @@ export const PrintableTimesheet: React.FC<PrintableTimesheetProps> = ({
   filterTo,
   employeeName,
   onlyFlagged,
+  periodLabel,
+  sortBy = "employee",
+  order = "asc",
 }) => {
-  // Chronological order reads best on paper, regardless of the on-screen sort.
-  const chronological = [...entries].sort((a, b) => new Date(a.clockIn).getTime() - new Date(b.clockIn).getTime());
-  const groups = groupByEmployee(chronological);
+  // Each employee gets their own page. The chosen sort key follows `order`; the other keeps its natural order.
+  const dir: 1 | -1 = order === "desc" ? -1 : 1;
+  const dateDir = sortBy === "date" ? dir : 1;
+  const nameDir = sortBy === "employee" ? dir : 1;
+  const chronological = [...entries].sort(
+    (a, b) => dateDir * (new Date(a.clockIn).getTime() - new Date(b.clockIn).getTime())
+  );
+  const groups = groupByEmployee(chronological, nameDir);
   const sumHours = (list: TimeEntry[]) => round2(list.filter((e) => !e.isOpen).reduce((s, e) => s + (e.hours || 0), 0));
   const grandTotal = sumHours(chronological);
   const generated = new Date().toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
@@ -104,7 +122,7 @@ export const PrintableTimesheet: React.FC<PrintableTimesheetProps> = ({
           </div>
         </div>
         <dl className="print-meta">
-          <div><dt>Period</dt><dd>{formatRangeLabel(filterFrom, filterTo)}</dd></div>
+          <div><dt>Period</dt><dd>{periodLabel ?? formatRangeLabel(filterFrom, filterTo)}</dd></div>
           <div><dt>Employee</dt><dd>{employeeName ?? "All employees"}</dd></div>
           {onlyFlagged && <div><dt>Filter</dt><dd>Flagged shifts only</dd></div>}
           <div><dt>Generated</dt><dd>{generated}</dd></div>

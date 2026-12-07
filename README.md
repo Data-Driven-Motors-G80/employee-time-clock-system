@@ -31,7 +31,7 @@ The application was originally built in Google AI Studio and deployed through it
 - **Manual corrections:** edit any time entry with a 12-hour time picker; edited entries are marked as manually edited.
 - **Printable timesheets:** one click produces a clean US Letter report with one page per employee, a hours summary, location notes, flag markers, and optional business name and logo. The browser's print dialog can also save it as a PDF, and the document title becomes the default file name.
 - **Revision flags:** shifts that were never closed are flagged for review instead of silently producing wrong hours.
-- **Monthly archive:** export monthly records to CSV, with an export-before-purge check so data is not deleted before it has been downloaded.
+- **Monthly archive:** export any month as the same per-employee printable report (Print / Save as PDF) or as a CSV with matching columns, sorted by employee or by date in either direction. An export-before-purge check keeps a month from being deleted until it has been exported.
 - **Light and dark themes:** the manager portal has a theme toggle; the kiosk stays dark.
 
 ## How it works

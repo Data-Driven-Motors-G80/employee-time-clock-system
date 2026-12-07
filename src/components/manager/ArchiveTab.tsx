@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { Download, Trash2, Archive, CheckCircle2, AlertCircle, Info, Calendar } from "lucide-react";
-import { ArchiveMonth } from "../../types";
+import { Download, Trash2, Archive, CheckCircle2, AlertCircle, Info, Calendar, Printer, ArrowUpDown } from "lucide-react";
+import { ArchiveMonth, TimeEntry } from "../../types";
+import { PrintableTimesheet } from "./PrintableTimesheet";
 import { ConfirmModal } from "../common/ConfirmModal";
 import { managerFetch, safeJsonParse } from "../../utils/managerAuth";
 
@@ -13,6 +14,14 @@ export const ArchiveTab: React.FC = () => {
   // Download state: tracks which months have been downloaded in this session as well
   const [downloadedMonths, setDownloadedMonths] = useState<Set<string>>(new Set());
   const [isDownloading, setIsDownloading] = useState<boolean>(false);
+
+  // Export ordering (applies to both the printed report and the CSV)
+  const [sortBy, setSortBy] = useState<"date" | "employee">("employee");
+  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
+
+  // Printable report state
+  const [printEntries, setPrintEntries] = useState<TimeEntry[] | null>(null);
+  const [isPreparingPrint, setIsPreparingPrint] = useState<boolean>(false);
 
   // Purge modal state
   const [isPurgeModalOpen, setIsPurgeModalOpen] = useState<boolean>(false);
@@ -77,7 +86,9 @@ export const ArchiveTab: React.FC = () => {
 
     setIsDownloading(true);
     try {
-      const res = await managerFetch(`/api/manager/archive/export?month=${selectedMonth}`);
+      const res = await managerFetch(
+        `/api/manager/archive/export?month=${selectedMonth}&sortBy=${sortBy}&order=${sortOrder}`
+      );
 
       if (!res.ok) {
         const data = await safeJsonParse(res);
@@ -105,6 +116,58 @@ export const ArchiveTab: React.FC = () => {
       setIsDownloading(false);
     }
   };
+
+  // Print / Save as PDF: same per-employee report as the Timesheets tab
+  const handlePrintReport = async () => {
+    if (!selectedMonth) return;
+    setIsPreparingPrint(true);
+    try {
+      const res = await managerFetch(`/api/manager/archive/entries?month=${selectedMonth}`);
+      const data = await safeJsonParse(res);
+      if (!res.ok) {
+        showNotification(data.error || "Failed to load entries for printing.", true);
+        return;
+      }
+      setPrintEntries(data.entries || []);
+    } catch (err) {
+      showNotification("Network error while preparing the report.", true);
+    } finally {
+      setIsPreparingPrint(false);
+    }
+  };
+
+  // Open the print dialog once the report has rendered, then record the export.
+  useEffect(() => {
+    if (!printEntries || !selectedMonth) return;
+    const month = selectedMonth;
+    const previousTitle = document.title;
+    document.title = `Timesheets_${month}_by-${sortBy}`;
+    const finish = async () => {
+      window.removeEventListener("afterprint", finish);
+      document.title = previousTitle;
+      setPrintEntries(null);
+      try {
+        const res = await managerFetch("/api/manager/archive/mark-exported", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ month }),
+        });
+        if (res.ok) {
+          setDownloadedMonths((prev) => new Set(prev).add(month));
+          showNotification(`Report for ${formatMonthLabel(month)} opened for printing. This month can now be purged.`);
+        }
+      } catch {
+        /* the purge guard simply stays locked if this fails */
+      }
+    };
+    window.addEventListener("afterprint", finish);
+    const timer = window.setTimeout(() => window.print(), 100);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("afterprint", finish);
+      document.title = previousTitle;
+    };
+  }, [printEntries]);
 
   // Purge month entries
   const handleConfirmPurge = async () => {
@@ -161,7 +224,7 @@ export const ArchiveTab: React.FC = () => {
           <h4 className="font-semibold text-zinc-200">Database Maintenance & Safety Workflow</h4>
           <p className="leading-relaxed">
             To keep the database fast and compliant over time, completed past months can be purged
-            only <strong>after</strong> exporting to CSV. The active, current month is protected
+            only <strong>after</strong> exporting the month (CSV download, or Print / Save as PDF). The active, current month is protected
             and cannot be deleted until it concludes.
           </p>
         </div>
@@ -238,6 +301,47 @@ export const ArchiveTab: React.FC = () => {
                 </p>
               </div>
 
+              <div className="flex flex-col gap-3 sm:items-end">
+              {/* Sort order for the printed report and the CSV */}
+              <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400" id="archive-sort-controls">
+                <ArrowUpDown className="w-4 h-4 text-zinc-500" />
+                <span className="font-medium">Sort by</span>
+                <div className="flex rounded-lg border border-zinc-700 overflow-hidden">
+                  {(["employee", "date"] as const).map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      id={`archive-sort-${key}`}
+                      onClick={() => setSortBy(key)}
+                      aria-pressed={sortBy === key}
+                      className={`px-3 py-1.5 font-medium cursor-pointer transition-colors ${
+                        sortBy === key ? "bg-zinc-700 text-zinc-100" : "bg-zinc-900 text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {key === "employee" ? "Employee" : "Date"}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex rounded-lg border border-zinc-700 overflow-hidden">
+                  {(["asc", "desc"] as const).map((dir) => (
+                    <button
+                      key={dir}
+                      type="button"
+                      id={`archive-order-${dir}`}
+                      onClick={() => setSortOrder(dir)}
+                      aria-pressed={sortOrder === dir}
+                      className={`px-3 py-1.5 font-medium cursor-pointer transition-colors ${
+                        sortOrder === dir ? "bg-zinc-700 text-zinc-100" : "bg-zinc-900 text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {sortBy === "date"
+                        ? dir === "asc" ? "Oldest first" : "Newest first"
+                        : dir === "asc" ? "A to Z" : "Z to A"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="flex flex-wrap items-center gap-3">
                 {/* 1. Download CSV Button */}
                 <button
@@ -249,6 +353,18 @@ export const ArchiveTab: React.FC = () => {
                 >
                   <Download className="w-4 h-4" />
                   <span>{isDownloading ? "Generating CSV..." : "Download CSV"}</span>
+                </button>
+
+                {/* 1b. Printable report (same layout as the Timesheets print) */}
+                <button
+                  type="button"
+                  id="print-archive-btn"
+                  onClick={handlePrintReport}
+                  disabled={isPreparingPrint}
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 font-medium text-xs transition-all cursor-pointer disabled:opacity-50"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>{isPreparingPrint ? "Preparing..." : "Print / Save as PDF"}</span>
                 </button>
 
                 {/* 2. Purge Button (Guarded: enabled ONLY after download AND not current month) */}
@@ -264,7 +380,7 @@ export const ArchiveTab: React.FC = () => {
                   }`}
                   title={
                     !isDownloaded
-                      ? "You must download the CSV first before purging entries."
+                      ? "Export this month first (CSV or Print / Save as PDF) before purging entries."
                       : isCurrentMonth
                       ? "The current in-progress month cannot be purged."
                       : "Purge this month's entries from the database."
@@ -273,6 +389,7 @@ export const ArchiveTab: React.FC = () => {
                   <Trash2 className="w-4 h-4" />
                   <span>Delete this month's entries</span>
                 </button>
+              </div>
               </div>
             </div>
 
@@ -301,13 +418,26 @@ export const ArchiveTab: React.FC = () => {
         title={`Permanently Purge ${formatMonthLabel(selectedMonth)}?`}
         description={`This will permanently delete all ${selectedMonthData?.count} time entries for ${formatMonthLabel(
           selectedMonth
-        )} from the database. You have already downloaded the CSV export. This action cannot be reversed.`}
+        )} from the database. You have already exported this month. This action cannot be reversed.`}
         confirmText={isPurging ? "Purging..." : "Yes, Purge This Month"}
         cancelText="Cancel"
         isDanger={true}
         onConfirm={handleConfirmPurge}
         onCancel={() => setIsPurgeModalOpen(false)}
       />
+
+      {printEntries && (
+        <PrintableTimesheet
+          entries={printEntries}
+          filterFrom=""
+          filterTo=""
+          periodLabel={formatMonthLabel(selectedMonth)}
+          employeeName={null}
+          onlyFlagged={false}
+          sortBy={sortBy}
+          order={sortOrder}
+        />
+      )}
     </div>
   );
 };
