@@ -1,0 +1,14 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+
+# Local Firebase project configuration
+firebase-applet-config.json
+*.db
+*.sqlite*
+bun.lock

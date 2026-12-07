@@ -1,0 +1,7 @@
+{
+  "name": "Time Clock",
+  "description": "A dark-themed employee kiosk and manager portal for time tracking, lunch breaks, and timesheet management.",
+  "requestFramePermissions": [
+    "geolocation"
+  ]
+}

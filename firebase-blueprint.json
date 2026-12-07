@@ -1,0 +1,61 @@
+{
+  "entities": {
+    "Employee": {
+      "title": "Employee",
+      "description": "An employee eligible to clock in and out using a passcode",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique identifier for employee" },
+        "name": { "type": "string", "description": "Full name of employee" },
+        "passcode_hash": { "type": "string", "description": "HMAC-SHA256 of the 4-6 digit passcode (keyed with MANAGER_SESSION_SECRET)" },
+        "active": { "type": "boolean", "description": "Whether employee is currently active" },
+        "created_at": { "type": "string", "format": "date-time", "description": "Timestamp when created" }
+      },
+      "required": ["id", "name", "passcode_hash", "active", "created_at"]
+    },
+    "TimeEntry": {
+      "title": "TimeEntry",
+      "description": "A single attendance work shift entry with clock in, lunch, and clock out",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique identifier for the time entry" },
+        "employee_id": { "type": "string", "description": "ID of the employee" },
+        "clock_in": { "type": "string", "format": "date-time", "description": "Clock in ISO timestamp" },
+        "lunch_start": { "type": "string", "description": "Lunch start ISO timestamp or null" },
+        "lunch_end": { "type": "string", "description": "Lunch end ISO timestamp or null" },
+        "clock_out": { "type": "string", "description": "Clock out ISO timestamp or null" },
+        "is_manual_edit": { "type": "boolean", "description": "Whether manually adjusted by manager" },
+        "notes": { "type": "string", "description": "Optional notes or reason for edit" },
+        "auto_clocked_out": { "type": "boolean", "description": "Whether automatically clocked out at 11:59PM because employee forgot" },
+        "flagged_for_revision": { "type": "boolean", "description": "Whether this day is flagged for manual manager revision" },
+        "revision_resolved": { "type": "boolean", "description": "Whether manager has completed the manual revision" },
+        "created_at": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+      },
+      "required": ["id", "employee_id", "clock_in", "created_at"]
+    },
+    "ArchiveDownload": {
+      "title": "ArchiveDownload",
+      "description": "Record of downloaded monthly timesheet archives",
+      "type": "object",
+      "properties": {
+        "month": { "type": "string", "description": "YYYY-MM format string" },
+        "downloaded_at": { "type": "string", "format": "date-time", "description": "Timestamp when downloaded" }
+      },
+      "required": ["month", "downloaded_at"]
+    }
+  },
+  "firestore": {
+    "/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Collection of business employees"
+    },
+    "/time_entries/{timeEntryId}": {
+      "schema": { "$ref": "#/entities/TimeEntry" },
+      "description": "Collection of employee shift records"
+    },
+    "/archive_downloads/{month}": {
+      "schema": { "$ref": "#/entities/ArchiveDownload" },
+      "description": "Collection tracking monthly archive export status"
+    }
+  }
+}

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-labelledby="title desc">
+<title id="title">Time Clock</title><desc id="desc">Employee time tracking, from the first clock-in to the monthly timesheet.</desc>
+<rect width="1280" height="360" rx="24" fill="#09090b"/><rect x="1" y="1" width="1278" height="358" rx="24" fill="none" stroke="#27272a"/>
+<path d="M860 0V360M980 0V360M1100 0V360M1220 0V360M800 60H1280M800 180H1280M800 300H1280" stroke="#18181b"/>
+<rect x="64" y="55" width="206" height="30" rx="15" fill="#064e3b"/><text x="82" y="76" fill="#6ee7b7" font-family="Arial,sans-serif" font-size="13" letter-spacing="2">FULL-STACK PROJECT</text>
+<text x="60" y="166" fill="#fafafa" font-family="Arial,sans-serif" font-size="72" font-weight="700">Time Clock</text>
+<text x="64" y="217" fill="#a1a1aa" font-family="Arial,sans-serif" font-size="23">Employee time tracking. Clearer shift management.</text>
+<text x="64" y="296" fill="#d4d4d8" font-family="Arial,sans-serif" font-size="16" letter-spacing="1">REACT   /   TYPESCRIPT   /   EXPRESS   /   FIREBASE</text>
+<circle cx="1060" cy="180" r="96" fill="#101b18" stroke="#34d399" stroke-width="3"/><circle cx="1060" cy="180" r="77" fill="none" stroke="#14543f" stroke-width="1"/>
+<path d="M1060 119V180L1102 205" fill="none" stroke="#6ee7b7" stroke-width="8" stroke-linecap="round"/><circle cx="1060" cy="180" r="7" fill="#6ee7b7"/>
+</svg>
